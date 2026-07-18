@@ -1,7 +1,6 @@
 package com.shopcreditor.cloud
 
 import android.content.Context
-import androidx.room.withTransaction
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.gson.Gson
 import com.shopcreditor.data.local.*
@@ -49,20 +48,22 @@ class CloudSyncManager @Inject constructor(
                 current==null || updatedAt(value)>updatedAt(current)
             }
             if(incoming.isNotEmpty()){upsert(incoming);downloaded+=incoming.size}
-            val batch=firestore.batch()
-            var batchWrites=0
-            localValues.forEach { value ->
+            val outgoing=localValues.filter { value ->
                 val cloudValue=remote[id(value)]
-                if(cloudValue==null || updatedAt(value)>updatedAt(cloudValue)){
+                cloudValue==null || updatedAt(value)>updatedAt(cloudValue)
+            }
+            outgoing.chunked(450).forEach { chunk ->
+                val batch=firestore.batch()
+                chunk.forEach { value ->
                     batch.set(reference.document(id(value)),mapOf(
                         "payload" to gson.toJson(value),
                         "updatedAt" to updatedAt(value),
                         "schemaVersion" to 1,
                     ))
-                    batchWrites++
                 }
+                batch.commit().await()
             }
-            if(batchWrites>0){batch.commit().await();uploaded+=batchWrites}
+            uploaded+=outgoing.size
         }
 
         // Parents are imported before children so Room foreign keys remain valid.
@@ -73,9 +74,29 @@ class CloudSyncManager @Inject constructor(
         reconcile("pledgedLoans",PledgedLoanEntity::class.java,{dao.allLoansForSync()},{it.id},{it.updatedAt}){dao.syncLoans(it)}
         reconcile("customerCredits",CustomerCreditEntity::class.java,{dao.allCreditsForSync()},{it.id},{it.updatedAt}){dao.syncCredits(it)}
         reconcile("payments",PaymentEntity::class.java,{dao.allPaymentsForSync()},{it.id},{it.updatedAt}){dao.syncPayments(it)}
+        recalculateBalances()
         reconcile("reminders",ReminderEntity::class.java,{dao.allRemindersForSync()},{it.id},{it.updatedAt}){dao.syncReminders(it)}
         reconcile("settings",ShopSettingsEntity::class.java,{dao.allSettingsForSync()},{it.singletonId.toString()},{it.updatedAt}){dao.syncSettings(it)}
         SyncResult(downloaded,uploaded,System.currentTimeMillis())
+    }
+
+    private suspend fun recalculateBalances(){
+        val now=System.currentTimeMillis()
+        dao.allBillsForSync().filter{it.archivedAt==null}.forEach { item ->
+            val principal=dao.activePayments("SUPPLIER_BILL",item.id).sumOf{it.principalPaise}
+            val status=if(principal==item.amountPaise)"PAID" else if(principal>0)"PARTIALLY_PAID" else "UNPAID"
+            if(item.paidPaise!=principal||item.status!=status)dao.updateBillPayment(item.id,principal,status,now)
+        }
+        dao.allLoansForSync().filter{it.archivedAt==null}.forEach { item ->
+            val payments=dao.activePayments("PLEDGED_LOAN",item.id);val principal=payments.sumOf{it.principalPaise};val interest=payments.sumOf{it.interestPaise}
+            val status=if(principal==item.principalPaise)"CLOSED" else if(principal>0||interest>0)"PARTIALLY_REPAID" else "ACTIVE"
+            if(item.principalPaidPaise!=principal||item.interestPaidPaise!=interest||item.status!=status)dao.updateLoanPayment(item.id,principal,interest,status,now)
+        }
+        dao.allCreditsForSync().filter{it.archivedAt==null}.forEach { item ->
+            val payments=dao.activePayments("CUSTOMER_CREDIT",item.id);val principal=payments.sumOf{it.principalPaise};val interest=payments.sumOf{it.interestPaise}
+            val status=if(principal==item.originalAmountPaise)"PAID" else if(principal>0||interest>0)"PARTIALLY_PAID" else "OPEN"
+            if(item.principalPaidPaise!=principal||item.interestPaidPaise!=interest||item.status!=status)dao.updateCreditPayment(item.id,principal,interest,status,now)
+        }
     }
 
     private suspend fun bindToShop(shopId:String){

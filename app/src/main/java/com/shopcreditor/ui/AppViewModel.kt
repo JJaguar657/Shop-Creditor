@@ -73,6 +73,8 @@ import javax.inject.Inject
     fun clearPin(pin:String)=launch{appLock.clearPin(pin);_messages.emit("App PIN disabled")}
     fun register(email:String,password:String)=launch{session.register(email,password);_messages.emit("Account created. Verification email sent.")}
     fun login(email:String,password:String)=launch{session.login(email,password)}
+    fun loginWithGoogle(idToken:String)=launch{session.loginWithGoogle(idToken)}
+    fun showError(error:Throwable)=viewModelScope.launch{_messages.emit(error.message?:"Google Sign-In failed")}
     fun resetPassword(email:String)=launch{session.resetPassword(email);_messages.emit("Password reset email sent")}
     fun logout()=session.logout()
     fun createCloudShop(name:String)=launch{session.createShop(name);_messages.emit("Shared shop created")}

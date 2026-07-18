@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -10,15 +12,18 @@ plugins {
 android {
     namespace = "com.shopcreditor"
     compileSdk = 36
-    defaultConfig { applicationId = "com.shopcreditor"; minSdk = 26; targetSdk = 36; versionCode = 1; versionName = "1.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "com.shopcreditor"; minSdk = 26; targetSdk = 36; versionCode = 3; versionName = "1.2"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
-    val releaseStoreFile = providers.environmentVariable("SHOP_CREDITOR_KEYSTORE").orNull
-    val releaseStorePassword = providers.environmentVariable("SHOP_CREDITOR_STORE_PASSWORD").orNull
-    val releaseKeyAlias = providers.environmentVariable("SHOP_CREDITOR_KEY_ALIAS").orNull
-    val releaseKeyPassword = providers.environmentVariable("SHOP_CREDITOR_KEY_PASSWORD").orNull
+    val localSigning = Properties().apply {
+        rootProject.file(".signing/release.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+    }
+    val releaseStoreFile = providers.environmentVariable("SHOP_CREDITOR_KEYSTORE").orNull ?: localSigning.getProperty("storeFile")
+    val releaseStorePassword = providers.environmentVariable("SHOP_CREDITOR_STORE_PASSWORD").orNull ?: localSigning.getProperty("storePassword")
+    val releaseKeyAlias = providers.environmentVariable("SHOP_CREDITOR_KEY_ALIAS").orNull ?: localSigning.getProperty("keyAlias")
+    val releaseKeyPassword = providers.environmentVariable("SHOP_CREDITOR_KEY_PASSWORD").orNull ?: localSigning.getProperty("keyPassword")
     if (listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword).all { it != null }) {
         signingConfigs.create("release") {
             storeFile = file(releaseStoreFile!!)
@@ -41,6 +46,9 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:34.15.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.google.code.gson:gson:2.13.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     implementation(platform("androidx.compose:compose-bom:2026.06.00"))

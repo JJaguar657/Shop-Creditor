@@ -12,7 +12,20 @@
           "package_name": "com.shopcreditor"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "806729769712-5gkkadlhpm2fg1j1r7nugr9qrrp7j6db.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.shopcreditor",
+            "certificate_hash": "91fee9c65ac90cffb5723034064e4b69219231d5"
+          }
+        },
+        {
+          "client_id": "806729769712-eml8lp01kt0k6eu61s5kncls3g2mptsd.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyBpu3h9Plcvj-5KdGbo7luJfYwRdqUc6DI"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "806729769712-eml8lp01kt0k6eu61s5kncls3g2mptsd.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
