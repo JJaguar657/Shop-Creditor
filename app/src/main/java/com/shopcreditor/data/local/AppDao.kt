@@ -5,10 +5,15 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao interface AppDao {
     @Query("SELECT * FROM firms WHERE archivedAt IS NULL ORDER BY name") fun observeFirms():Flow<List<FirmEntity>>
+    @Query("SELECT * FROM supplier_bills WHERE archivedAt IS NULL ORDER BY dueAt") fun observeAllBills():Flow<List<SupplierBillEntity>>
     @Query("SELECT * FROM supplier_bills WHERE firmId=:firmId AND archivedAt IS NULL ORDER BY dueAt") fun observeBills(firmId:String):Flow<List<SupplierBillEntity>>
+    @Query("SELECT * FROM borrowers WHERE archivedAt IS NULL ORDER BY name") fun observeBorrowers():Flow<List<BorrowerEntity>>
     @Query("SELECT * FROM pledged_loans WHERE archivedAt IS NULL ORDER BY expectedRepaymentAt") fun observeLoans():Flow<List<PledgedLoanEntity>>
+    @Query("SELECT * FROM customers WHERE archivedAt IS NULL ORDER BY name") fun observeCustomers():Flow<List<CustomerEntity>>
+    @Query("SELECT * FROM customer_credits WHERE archivedAt IS NULL ORDER BY dueAt") fun observeAllCredits():Flow<List<CustomerCreditEntity>>
     @Query("SELECT * FROM customer_credits WHERE customerId=:customerId AND archivedAt IS NULL ORDER BY createdAt") fun observeCredits(customerId:String):Flow<List<CustomerCreditEntity>>
     @Query("SELECT * FROM payments WHERE parentType=:type AND parentId=:id AND archivedAt IS NULL ORDER BY paidAt DESC") fun observePayments(type:String,id:String):Flow<List<PaymentEntity>>
+    @Query("SELECT * FROM payments WHERE archivedAt IS NULL ORDER BY paidAt") fun observeAllPayments():Flow<List<PaymentEntity>>
     @Query("SELECT * FROM reminders WHERE enabled=1 AND completedAt IS NULL ORDER BY scheduledAt") fun observeUpcomingReminders():Flow<List<ReminderEntity>>
     @Query("SELECT * FROM backup_metadata ORDER BY createdAt DESC LIMIT 1") fun observeLastBackup():Flow<BackupMetadataEntity?>
     @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insertFirm(value:FirmEntity)
@@ -18,9 +23,48 @@ import kotlinx.coroutines.flow.Flow
     @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insertCustomer(value:CustomerEntity)
     @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insertCredit(value:CustomerCreditEntity)
     @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insertPayment(value:PaymentEntity)
+    @Update suspend fun updatePayment(value:PaymentEntity)
+    @Update suspend fun updateFirm(value:FirmEntity)
+    @Update suspend fun updateBill(value:SupplierBillEntity)
+    @Update suspend fun updateBorrower(value:BorrowerEntity)
+    @Update suspend fun updateLoan(value:PledgedLoanEntity)
+    @Update suspend fun updateCustomer(value:CustomerEntity)
+    @Update suspend fun updateCredit(value:CustomerCreditEntity)
+    @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun saveReminder(value:ReminderEntity)
+    @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun saveSettings(value:ShopSettingsEntity)
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun insertBackupMetadata(value:BackupMetadataEntity)
     @Query("SELECT * FROM supplier_bills WHERE id=:id") suspend fun bill(id:String):SupplierBillEntity?
     @Query("UPDATE supplier_bills SET paidPaise=:paid,status=:status,updatedAt=:now WHERE id=:id") suspend fun updateBillPayment(id:String,paid:Long,status:String,now:Long)
     @Query("SELECT * FROM customer_credits WHERE id=:id") suspend fun credit(id:String):CustomerCreditEntity?
     @Query("UPDATE customer_credits SET principalPaidPaise=:principal,interestPaidPaise=:interest,status=:status,updatedAt=:now WHERE id=:id") suspend fun updateCreditPayment(id:String,principal:Long,interest:Long,status:String,now:Long)
+    @Query("SELECT * FROM pledged_loans WHERE id=:id") suspend fun loan(id:String):PledgedLoanEntity?
+    @Query("UPDATE pledged_loans SET principalPaidPaise=:principal,interestPaidPaise=:interest,status=:status,updatedAt=:now WHERE id=:id") suspend fun updateLoanPayment(id:String,principal:Long,interest:Long,status:String,now:Long)
+    @Query("SELECT * FROM shop_settings WHERE singletonId=1") fun observeSettings():Flow<ShopSettingsEntity?>
+    @Query("UPDATE firms SET archivedAt=:now,updatedAt=:now WHERE id=:id") suspend fun archiveFirm(id:String,now:Long)
+    @Query("UPDATE supplier_bills SET archivedAt=:now,updatedAt=:now WHERE id=:id") suspend fun archiveBill(id:String,now:Long)
+    @Query("UPDATE borrowers SET archivedAt=:now,updatedAt=:now WHERE id=:id") suspend fun archiveBorrower(id:String,now:Long)
+    @Query("UPDATE pledged_loans SET archivedAt=:now,updatedAt=:now WHERE id=:id") suspend fun archiveLoan(id:String,now:Long)
+    @Query("UPDATE customers SET archivedAt=:now,updatedAt=:now WHERE id=:id") suspend fun archiveCustomer(id:String,now:Long)
+    @Query("UPDATE customer_credits SET archivedAt=:now,updatedAt=:now WHERE id=:id") suspend fun archiveCredit(id:String,now:Long)
+    @Query("UPDATE payments SET archivedAt=:now,updatedAt=:now WHERE id=:id") suspend fun archivePayment(id:String,now:Long)
+    @Query("SELECT * FROM payments WHERE parentType=:type AND parentId=:parentId AND archivedAt IS NULL") suspend fun activePayments(type:String,parentId:String):List<PaymentEntity>
+    @Query("SELECT * FROM firms") suspend fun allFirmsForSync():List<FirmEntity>
+    @Query("SELECT * FROM supplier_bills") suspend fun allBillsForSync():List<SupplierBillEntity>
+    @Query("SELECT * FROM borrowers") suspend fun allBorrowersForSync():List<BorrowerEntity>
+    @Query("SELECT * FROM pledged_loans") suspend fun allLoansForSync():List<PledgedLoanEntity>
+    @Query("SELECT * FROM customers") suspend fun allCustomersForSync():List<CustomerEntity>
+    @Query("SELECT * FROM customer_credits") suspend fun allCreditsForSync():List<CustomerCreditEntity>
+    @Query("SELECT * FROM payments") suspend fun allPaymentsForSync():List<PaymentEntity>
+    @Query("SELECT * FROM reminders") suspend fun allRemindersForSync():List<ReminderEntity>
+    @Query("SELECT * FROM shop_settings") suspend fun allSettingsForSync():List<ShopSettingsEntity>
+    @Query("SELECT (SELECT COUNT(*) FROM firms)+(SELECT COUNT(*) FROM borrowers)+(SELECT COUNT(*) FROM customers)") suspend fun accountCount():Int
+    @Upsert suspend fun syncFirms(values:List<FirmEntity>)
+    @Upsert suspend fun syncBills(values:List<SupplierBillEntity>)
+    @Upsert suspend fun syncBorrowers(values:List<BorrowerEntity>)
+    @Upsert suspend fun syncLoans(values:List<PledgedLoanEntity>)
+    @Upsert suspend fun syncCustomers(values:List<CustomerEntity>)
+    @Upsert suspend fun syncCredits(values:List<CustomerCreditEntity>)
+    @Upsert suspend fun syncPayments(values:List<PaymentEntity>)
+    @Upsert suspend fun syncReminders(values:List<ReminderEntity>)
+    @Upsert suspend fun syncSettings(values:List<ShopSettingsEntity>)
 }

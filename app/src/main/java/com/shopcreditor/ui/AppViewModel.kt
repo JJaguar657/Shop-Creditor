@@ -1,0 +1,89 @@
+package com.shopcreditor.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import android.net.Uri
+import com.shopcreditor.data.local.*
+import com.shopcreditor.data.repository.RoomRecordsRepository
+import com.shopcreditor.domain.FinancialCalculator
+import com.shopcreditor.domain.BackupRepository
+import com.shopcreditor.security.AppLockManager
+import com.shopcreditor.cloud.FirebaseSessionManager
+import com.shopcreditor.cloud.CloudSyncManager
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import java.util.UUID
+import javax.inject.Inject
+
+@HiltViewModel class AppViewModel @Inject constructor(private val dao:AppDao,private val records:RoomRecordsRepository,private val backups:BackupRepository,private val reminderScheduler:ReminderScheduler,private val weeklyScheduler:WeeklyReportScheduler,private val exporter:ExportService,private val appLock:AppLockManager,private val session:FirebaseSessionManager,private val cloudSync:CloudSyncManager):ViewModel(){
+    private fun <T> Flow<T>.state(initial:T)=stateIn(viewModelScope,SharingStarted.WhileSubscribed(5_000),initial)
+    val firms=dao.observeFirms().state(emptyList());val bills=dao.observeAllBills().state(emptyList());val borrowers=dao.observeBorrowers().state(emptyList());val loans=dao.observeLoans().state(emptyList());val customers=dao.observeCustomers().state(emptyList());val credits=dao.observeAllCredits().state(emptyList());val payments=dao.observeAllPayments().state(emptyList());val reminders=dao.observeUpcomingReminders().state(emptyList());val settings=dao.observeSettings().state(null)
+    private val _messages=MutableSharedFlow<String>();val messages=_messages.asSharedFlow()
+    private val _busy=MutableStateFlow(false);val busy=_busy.asStateFlow()
+    val locked=appLock.locked;val lockEnabled=appLock.enabled
+    val cloudUser=session.user;val cloudShop=session.shop;val cloudLoading=session.loading
+    private val _syncing=MutableStateFlow(false);val syncing=_syncing.asStateFlow()
+    private val _lastSync=MutableStateFlow<Long?>(null);val lastSync=_lastSync.asStateFlow()
+    private fun launch(action:suspend()->Unit)=viewModelScope.launch{runCatching{action()}.onFailure{_messages.emit(it.message?:"Operation failed")}}
+    private fun id()=UUID.randomUUID().toString();private fun now()=System.currentTimeMillis()
+
+    init {
+        viewModelScope.launch { session.shop.filterNotNull().map { it.shopId }.distinctUntilChanged().collectLatest { performSync(it,false) } }
+        viewModelScope.launch {
+            merge(
+                firms.drop(1).map { Unit }, bills.drop(1).map { Unit }, borrowers.drop(1).map { Unit },
+                loans.drop(1).map { Unit }, customers.drop(1).map { Unit }, credits.drop(1).map { Unit },
+                payments.drop(1).map { Unit }, reminders.drop(1).map { Unit }, settings.drop(1).map { Unit },
+            ).debounce(1_500).collect { session.shop.value?.shopId?.let { performSync(it,false) } }
+        }
+    }
+
+    private suspend fun performSync(shopId:String,report:Boolean){
+        if(_syncing.value)return
+        _syncing.value=true
+        runCatching{cloudSync.sync(shopId)}.onSuccess{
+            _lastSync.value=it.completedAt
+            if(report)_messages.emit("Sync complete: ${it.downloaded} received, ${it.uploaded} sent")
+        }.onFailure{if(report)_messages.emit(it.message?:"Sync failed; local data is still safe")}
+        _syncing.value=false
+    }
+    fun syncNow()=viewModelScope.launch{val shopId=session.shop.value?.shopId?:return@launch;performSync(shopId,true)}
+
+    fun addFirm(name:String,mobile:String,notes:String)=launch{require(name.isNotBlank()){ "Firm name is required"};require(validPhone(mobile)){"Use an international number such as +919876543210"};val t=now();dao.insertFirm(FirmEntity(id(),name.trim(),mobile=mobile.trim(),notes=notes.ifBlank{null},createdAt=t,updatedAt=t));_messages.emit("Firm saved")}
+    fun addBill(firmId:String,number:String,billDate:Long,amountPaise:Long,remindAt:Long?)=launch{require(number.isNotBlank());require(amountPaise>0);val t=now();val recordId=id();dao.insertBill(SupplierBillEntity(recordId,firmId,number.trim(),billDate,amountPaise,dueAt=remindAt,status="UNPAID",createdAt=t,updatedAt=t));remindAt?.let{saveReminder("SUPPLIER_BILL",recordId,it,"Supplier bill $number reminder")};_messages.emit("Bill and reminder saved")}
+    fun addBorrower(name:String,mobile:String)=launch{require(name.isNotBlank()){"Pledger name is required"};require(validPhone(mobile)){"Use an international number such as +919876543210"};val t=now();dao.insertBorrower(BorrowerEntity(id(),name.trim(),mobile.trim(),createdAt=t,updatedAt=t));_messages.emit("Pledger saved")}
+    fun addLoan(borrowerId:String,reference:String,asset:String,loanDate:Long,principal:Long,rateBps:Long,remindAt:Long?)=launch{require(reference.isNotBlank()&&asset.isNotBlank());require(principal>0&&rateBps>=0);val t=now();val recordId=id();dao.insertLoan(PledgedLoanEntity(recordId,borrowerId,reference.trim(),asset.trim(),principalPaise=principal,rateBasisPoints=rateBps,interestType=if(rateBps==0L)"NONE" else "SIMPLE",ratePeriod="MONTH",startedAt=loanDate,expectedRepaymentAt=remindAt,status="ACTIVE",createdAt=t,updatedAt=t));remindAt?.let{saveReminder("PLEDGED_LOAN",recordId,it,"Pledged loan $reference reminder")};_messages.emit("Pledged loan and reminder saved")}
+    fun addCustomer(name:String,mobile:String,limit:Long?)=launch{require(name.isNotBlank()){"Customer name is required"};require(validPhone(mobile)){"Use an international number such as +919876543210"};val t=now();dao.insertCustomer(CustomerEntity(id(),name.trim(),mobile.trim(),creditLimitPaise=limit,createdAt=t,updatedAt=t));_messages.emit("Customer saved")}
+    fun addCredit(customerId:String,reference:String,description:String,creditDate:Long,amount:Long,rateBps:Long,remindAt:Long?)=launch{require(description.isNotBlank());require(amount>0&&rateBps>=0);val customer=customers.value.first{it.id==customerId};val current=credits.value.filter{it.customerId==customerId}.sumOf{it.originalAmountPaise-it.principalPaidPaise};if(customer.creditLimitPaise!=null)require(current+amount<=customer.creditLimitPaise){"Customer credit limit would be exceeded"};val t=now();val recordId=id();dao.insertCredit(CustomerCreditEntity(recordId,customerId,reference.ifBlank{null},description.trim(),amount,rateBasisPoints=rateBps,interestType=if(rateBps==0L)"NONE" else "SIMPLE",creditDate=creditDate,interestStartedAt=creditDate,dueAt=remindAt,status="OPEN",createdAt=t,updatedAt=t));remindAt?.let{saveReminder("CUSTOMER_CREDIT",recordId,it,"Customer credit reminder")};_messages.emit("Credit and reminder saved")}
+    fun pay(type:String,parentId:String,amount:Long,paidAt:Long,interestFirst:Boolean=true,method:String="CASH")=launch{require(amount>0);val prior=payments.value.filter{it.parentType==type&&it.parentId==parentId&&it.paidAt<=paidAt};val (principal,interest)=when(type){"SUPPLIER_BILL"->amount to 0L;"PLEDGED_LOAN"->{val item=loans.value.first{it.id==parentId};FinancialCalculator.allocatePayment(amount,item.principalPaise-prior.sumOf{it.principalPaise},maxOf(0,interest(item,paidAt)-prior.sumOf{it.interestPaise}),interestFirst)};else->{val item=credits.value.first{it.id==parentId};FinancialCalculator.allocatePayment(amount,item.originalAmountPaise-prior.sumOf{it.principalPaise},maxOf(0,interest(item,paidAt)-prior.sumOf{it.interestPaise}),interestFirst)}};val t=now();val p=PaymentEntity(id(),type,parentId,paidAt,amount,principal,interest,method,createdAt=t);when(type){"SUPPLIER_BILL"->records.recordBillPayment(p);"PLEDGED_LOAN"->records.recordLoanPayment(p);else->records.recordCreditPayment(p)};_messages.emit("Payment recorded: ${principal} paise principal and ${interest} paise interest")}
+    fun editPayment(value:PaymentEntity,paidAt:Long,principal:Long,interest:Long,method:String)=launch{require(principal>=0&&interest>=0&&principal+interest>0);records.editPayment(value.copy(paidAt=paidAt,amountPaise=principal+interest,principalPaise=principal,interestPaise=interest,method=method,updatedAt=now()));_messages.emit("Payment updated and balances recalculated")}
+    fun deletePayment(value:PaymentEntity)=launch{records.deletePayment(value);_messages.emit("Payment removed and balances recalculated")}
+    fun editBill(value:SupplierBillEntity,number:String,entryDate:Long,amount:Long,reminderAt:Long?)=launch{records.editBill(value.copy(billNumber=number.trim(),billDate=entryDate,amountPaise=amount,dueAt=reminderAt,updatedAt=now()));_messages.emit("Bill updated")}
+    fun editLoan(value:PledgedLoanEntity,reference:String,asset:String,entryDate:Long,principal:Long,rateBps:Long,reminderAt:Long?)=launch{records.editLoan(value.copy(referenceNumber=reference.trim(),assetName=asset.trim(),startedAt=entryDate,principalPaise=principal,rateBasisPoints=rateBps,expectedRepaymentAt=reminderAt,updatedAt=now()));_messages.emit("Loan updated")}
+    fun editCredit(value:CustomerCreditEntity,reference:String,description:String,entryDate:Long,amount:Long,rateBps:Long,reminderAt:Long?)=launch{records.editCredit(value.copy(referenceNumber=reference.ifBlank{null},description=description.trim(),creditDate=entryDate,interestStartedAt=entryDate,originalAmountPaise=amount,rateBasisPoints=rateBps,dueAt=reminderAt,updatedAt=now()));_messages.emit("Credit entry updated")}
+    fun addReminder(type:String,parentId:String,scheduledAt:Long,message:String)=launch{val t=now();val value=ReminderEntity(id(),type,parentId,scheduledAt,"ONE_TIME",message=message.ifBlank{null},createdAt=t,updatedAt=t);dao.saveReminder(value);reminderScheduler.schedule(value);_messages.emit("Reminder scheduled")}
+    fun exportBackup(uri:Uri,passphrase:String)=launch{_busy.value=true;try{backups.exportTo(uri,passphrase.toCharArray());_messages.emit("Encrypted backup created") }finally{_busy.value=false}}
+    fun restoreBackup(uri:Uri,passphrase:String)=launch{_busy.value=true;try{backups.restoreFrom(uri,passphrase.toCharArray());_messages.emit("Restore complete. Restart the app.") }finally{_busy.value=false}}
+    fun exportCsv(uri:Uri)=launch{exporter.csv(uri,firms.value,bills.value,loans.value,credits.value);_messages.emit("CSV exported")}
+    fun exportPdf(uri:Uri)=launch{val lines=buildList{add("Supplier bills");bills.value.forEach{add("${it.billNumber}: ${it.amountPaise-it.paidPaise} paise outstanding (${it.status})")};add("Pledged loans");loans.value.forEach{add("${it.referenceNumber}: ${it.principalPaise-it.principalPaidPaise} paise principal (${it.status})")};add("Customer credit");credits.value.forEach{add("${it.description}: ${it.originalAmountPaise-it.principalPaidPaise} paise principal (${it.status})")}};exporter.pdf(uri,lines);_messages.emit("PDF exported")}
+    fun enableWeeklyReport()=launch{weeklyScheduler.enable();_messages.emit("Weekly report notification enabled")}
+    fun setPin(pin:String)=launch{appLock.setPin(pin);_messages.emit("App PIN enabled")}
+    fun unlock(pin:String)=launch{if(!appLock.unlock(pin))_messages.emit("Incorrect PIN")}
+    fun clearPin(pin:String)=launch{appLock.clearPin(pin);_messages.emit("App PIN disabled")}
+    fun register(email:String,password:String)=launch{session.register(email,password);_messages.emit("Account created. Verification email sent.")}
+    fun login(email:String,password:String)=launch{session.login(email,password)}
+    fun resetPassword(email:String)=launch{session.resetPassword(email);_messages.emit("Password reset email sent")}
+    fun logout()=session.logout()
+    fun createCloudShop(name:String)=launch{session.createShop(name);_messages.emit("Shared shop created")}
+    fun joinCloudShop(code:String)=launch{session.joinShop(code);_messages.emit("Joined shared shop")}
+    fun saveSettings(shop:String,owner:String)=launch{dao.saveSettings(ShopSettingsEntity(shopName=shop.trim(),ownerName=owner.trim(),updatedAt=now()));_messages.emit("Settings saved")}
+    fun editFirm(value:FirmEntity,name:String,mobile:String,notes:String)=launch{require(name.isNotBlank());require(validPhone(mobile)){"Use an international number such as +919876543210"};dao.updateFirm(value.copy(name=name.trim(),mobile=mobile.trim(),notes=notes.ifBlank{null},updatedAt=now()));_messages.emit("Firm updated")}
+    fun editBorrower(value:BorrowerEntity,name:String,mobile:String)=launch{require(name.isNotBlank());require(validPhone(mobile)){"Use an international number such as +919876543210"};dao.updateBorrower(value.copy(name=name.trim(),mobile=mobile.trim(),updatedAt=now()));_messages.emit("Pledger updated")}
+    fun editCustomer(value:CustomerEntity,name:String,mobile:String,limit:Long?)=launch{require(name.isNotBlank());require(validPhone(mobile)){"Use an international number such as +919876543210"};dao.updateCustomer(value.copy(name=name.trim(),mobile=mobile.trim(),creditLimitPaise=limit,updatedAt=now()));_messages.emit("Customer updated")}
+    fun archive(type:String,id:String)=launch{val t=now();when(type){"FIRM"->dao.archiveFirm(id,t);"BILL"->dao.archiveBill(id,t);"BORROWER"->dao.archiveBorrower(id,t);"LOAN"->dao.archiveLoan(id,t);"CUSTOMER"->dao.archiveCustomer(id,t);else->dao.archiveCredit(id,t)};_messages.emit("Record archived")}
+    fun interest(item:PledgedLoanEntity,at:Long=now())=FinancialCalculator.reducingBalanceInterestPaise(item.principalPaise,item.rateBasisPoints,item.ratePeriod,item.startedAt,at,payments.value.filter{it.parentType=="PLEDGED_LOAN"&&it.parentId==item.id}.map{FinancialCalculator.PrincipalChange(it.paidAt,it.principalPaise)})
+    fun interest(item:CustomerCreditEntity,at:Long=now())=if(item.interestStartedAt==null)0 else FinancialCalculator.reducingBalanceInterestPaise(item.originalAmountPaise,item.rateBasisPoints,"MONTH",item.interestStartedAt,at,payments.value.filter{it.parentType=="CUSTOMER_CREDIT"&&it.parentId==item.id}.map{FinancialCalculator.PrincipalChange(it.paidAt,it.principalPaise)})
+    private suspend fun saveReminder(type:String,parentId:String,at:Long,message:String){val t=now();val value=ReminderEntity(id(),type,parentId,at,"ONE_TIME",message=message,createdAt=t,updatedAt=t);dao.saveReminder(value);reminderScheduler.schedule(value)}
+    companion object{fun validPhone(value:String)=Regex("^\\+[1-9]\\d{7,14}$").matches(value.trim())}
+}

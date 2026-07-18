@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "806729769712",
+    "project_id": "shopee-a0472",
+    "storage_bucket": "shopee-a0472.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:806729769712:android:8ce6b1008ad3bf87a55835",
+        "android_client_info": {
+          "package_name": "com.shopcreditor"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBpu3h9Plcvj-5KdGbo7luJfYwRdqUc6DI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
