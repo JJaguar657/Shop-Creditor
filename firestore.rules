@@ -4,6 +4,7 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function member(shopId) { return signedIn() && exists(/databases/$(database)/documents/shops/$(shopId)/members/$(request.auth.uid)); }
     function owner(shopId) { return signedIn() && get(/databases/$(database)/documents/shops/$(shopId)).data.ownerUid == request.auth.uid; }
+    function worker(shopId) { return signedIn() && get(/databases/$(database)/documents/shops/$(shopId)/members/$(request.auth.uid)).data.role == 'WORKER'; }
     match /users/{uid} { allow read, write: if signedIn() && request.auth.uid == uid; }
     match /invites/{code} {
       allow get: if signedIn();
@@ -11,16 +12,42 @@ service cloud.firestore {
       allow create: if signedIn() && getAfter(/databases/$(database)/documents/shops/$(request.resource.data.shopId)).data.ownerUid == request.auth.uid;
       allow update, delete: if signedIn() && get(/databases/$(database)/documents/shops/$(resource.data.shopId)).data.ownerUid == request.auth.uid;
     }
+    match /workerInvites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.createdByUid == request.auth.uid && get(/databases/$(database)/documents/shops/$(request.resource.data.shopId)).data.ownerUid == request.auth.uid;
+      allow update: if signedIn() && ((get(/databases/$(database)/documents/shops/$(resource.data.shopId)).data.ownerUid == request.auth.uid) || (resource.data.active == true && resource.data.expiresAt > request.time.toMillis() && request.resource.data.active == false && request.resource.data.claimedByUid == request.auth.uid && request.resource.data.shopId == resource.data.shopId && request.resource.data.workerName == resource.data.workerName && request.resource.data.monthlySalaryPaise == resource.data.monthlySalaryPaise));
+      allow delete: if signedIn() && get(/databases/$(database)/documents/shops/$(resource.data.shopId)).data.ownerUid == request.auth.uid;
+    }
     match /shops/{shopId} {
       allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
       allow read: if member(shopId);
       allow update: if owner(shopId) && request.resource.data.ownerUid == resource.data.ownerUid;
       match /members/{uid} {
-        allow read: if member(shopId);
-        allow create: if signedIn() && request.auth.uid == uid && (getAfter(/databases/$(database)/documents/shops/$(shopId)).data.ownerUid == uid || (request.resource.data.inviteCode is string && exists(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)) && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.shopId == shopId));
+        allow read: if owner(shopId) || (signedIn() && request.auth.uid == uid);
+        allow create: if signedIn() && request.auth.uid == uid && (getAfter(/databases/$(database)/documents/shops/$(shopId)).data.ownerUid == uid || (request.resource.data.inviteCode is string && exists(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)) && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.shopId == shopId) || (request.resource.data.workerInviteCode is string && exists(/databases/$(database)/documents/workerInvites/$(request.resource.data.workerInviteCode)) && get(/databases/$(database)/documents/workerInvites/$(request.resource.data.workerInviteCode)).data.shopId == shopId && get(/databases/$(database)/documents/workerInvites/$(request.resource.data.workerInviteCode)).data.active == true));
         allow update, delete: if owner(shopId);
       }
-      match /{collection}/{document} { allow read, write: if member(shopId); }
+      match /workerProfiles/{uid} {
+        allow read: if owner(shopId) || (worker(shopId) && resource.data.workerUid == request.auth.uid);
+        allow create: if owner(shopId) || (signedIn() && request.auth.uid == uid && request.resource.data.workerUid == uid && request.resource.data.workerInviteCode is string && exists(/databases/$(database)/documents/workerInvites/$(request.resource.data.workerInviteCode)) && get(/databases/$(database)/documents/workerInvites/$(request.resource.data.workerInviteCode)).data.shopId == shopId && get(/databases/$(database)/documents/workerInvites/$(request.resource.data.workerInviteCode)).data.active == true);
+        allow update, delete: if owner(shopId);
+      }
+      match /workerAttendance/{document} {
+        allow read: if owner(shopId) || (worker(shopId) && resource.data.workerUid == request.auth.uid);
+        allow create: if owner(shopId) || (worker(shopId) && request.resource.data.workerUid == request.auth.uid && request.resource.data.approved == false);
+        allow update: if owner(shopId) || (worker(shopId) && resource.data.workerUid == request.auth.uid && request.resource.data.workerUid == request.auth.uid && resource.data.approved == false && request.resource.data.approved == false);
+        allow delete: if owner(shopId);
+      }
+      match /workerCredits/{document} {
+        allow read: if owner(shopId) || (worker(shopId) && resource.data.workerUid == request.auth.uid);
+        allow create: if owner(shopId) || (worker(shopId) && request.resource.data.workerUid == request.auth.uid && request.resource.data.approved == false);
+        allow update: if owner(shopId) || (worker(shopId) && resource.data.workerUid == request.auth.uid && request.resource.data.workerUid == request.auth.uid && resource.data.approved == false && request.resource.data.approved == false);
+        allow delete: if owner(shopId);
+      }
+      match /{collection}/{document} {
+        allow read, write: if owner(shopId) && collection in ['firms','borrowers','customers','supplierBills','pledgedLoans','customerCredits','payments','reminders','settings','interestRecords','attachments','backupMetadata'];
+      }
     }
   }
 }

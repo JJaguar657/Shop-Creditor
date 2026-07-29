@@ -12,7 +12,7 @@ plugins {
 android {
     namespace = "com.shopcreditor"
     compileSdk = 36
-    defaultConfig { applicationId = "com.shopcreditor"; minSdk = 26; targetSdk = 36; versionCode = 3; versionName = "1.2"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "com.shopcreditor"; minSdk = 26; targetSdk = 36; versionCode = 9; versionName = "1.8"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

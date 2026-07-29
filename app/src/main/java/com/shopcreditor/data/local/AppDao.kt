@@ -15,7 +15,11 @@ import kotlinx.coroutines.flow.Flow
     @Query("SELECT * FROM payments WHERE parentType=:type AND parentId=:id AND archivedAt IS NULL ORDER BY paidAt DESC") fun observePayments(type:String,id:String):Flow<List<PaymentEntity>>
     @Query("SELECT * FROM payments WHERE archivedAt IS NULL ORDER BY paidAt") fun observeAllPayments():Flow<List<PaymentEntity>>
     @Query("SELECT * FROM reminders WHERE enabled=1 AND completedAt IS NULL ORDER BY scheduledAt") fun observeUpcomingReminders():Flow<List<ReminderEntity>>
+    @Query("SELECT * FROM reminders WHERE parentType='CUSTOMER_CREDIT' AND repeatType='EVERY_30_DAYS' AND enabled=1 AND completedAt IS NULL") suspend fun activeRecurringCreditReminders():List<ReminderEntity>
     @Query("SELECT * FROM backup_metadata ORDER BY createdAt DESC LIMIT 1") fun observeLastBackup():Flow<BackupMetadataEntity?>
+    @Query("SELECT * FROM worker_profiles WHERE active=1 ORDER BY displayName") fun observeWorkers():Flow<List<WorkerProfileEntity>>
+    @Query("SELECT * FROM worker_attendance WHERE archivedAt IS NULL ORDER BY attendanceDate DESC") fun observeWorkerAttendance():Flow<List<WorkerAttendanceEntity>>
+    @Query("SELECT * FROM worker_credits WHERE archivedAt IS NULL ORDER BY takenAt DESC") fun observeWorkerCredits():Flow<List<WorkerCreditEntity>>
     @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insertFirm(value:FirmEntity)
     @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insertBill(value:SupplierBillEntity)
     @Insert(onConflict=OnConflictStrategy.ABORT) suspend fun insertBorrower(value:BorrowerEntity)
@@ -31,8 +35,14 @@ import kotlinx.coroutines.flow.Flow
     @Update suspend fun updateCustomer(value:CustomerEntity)
     @Update suspend fun updateCredit(value:CustomerCreditEntity)
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun saveReminder(value:ReminderEntity)
+    @Query("UPDATE reminders SET enabled=0,completedAt=:now,updatedAt=:now WHERE id=:id") suspend fun disableReminder(id:String,now:Long)
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun saveSettings(value:ShopSettingsEntity)
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun insertBackupMetadata(value:BackupMetadataEntity)
+    @Upsert suspend fun saveWorker(value:WorkerProfileEntity)
+    @Upsert suspend fun saveAttendance(value:WorkerAttendanceEntity)
+    @Upsert suspend fun saveWorkerCredit(value:WorkerCreditEntity)
+    @Query("UPDATE worker_attendance SET approved=1,updatedAt=:now WHERE id=:id") suspend fun approveAttendance(id:String,now:Long)
+    @Query("UPDATE worker_credits SET approved=1,updatedAt=:now WHERE id=:id") suspend fun approveWorkerCredit(id:String,now:Long)
     @Query("SELECT * FROM supplier_bills WHERE id=:id") suspend fun bill(id:String):SupplierBillEntity?
     @Query("UPDATE supplier_bills SET paidPaise=:paid,status=:status,updatedAt=:now WHERE id=:id") suspend fun updateBillPayment(id:String,paid:Long,status:String,now:Long)
     @Query("SELECT * FROM customer_credits WHERE id=:id") suspend fun credit(id:String):CustomerCreditEntity?
@@ -57,6 +67,12 @@ import kotlinx.coroutines.flow.Flow
     @Query("SELECT * FROM payments") suspend fun allPaymentsForSync():List<PaymentEntity>
     @Query("SELECT * FROM reminders") suspend fun allRemindersForSync():List<ReminderEntity>
     @Query("SELECT * FROM shop_settings") suspend fun allSettingsForSync():List<ShopSettingsEntity>
+    @Query("SELECT * FROM interest_records") suspend fun allInterestRecordsForSync():List<InterestRecordEntity>
+    @Query("SELECT * FROM attachments") suspend fun allAttachmentsForSync():List<AttachmentEntity>
+    @Query("SELECT * FROM backup_metadata") suspend fun allBackupMetadataForSync():List<BackupMetadataEntity>
+    @Query("SELECT * FROM worker_profiles") suspend fun allWorkersForSync():List<WorkerProfileEntity>
+    @Query("SELECT * FROM worker_attendance") suspend fun allWorkerAttendanceForSync():List<WorkerAttendanceEntity>
+    @Query("SELECT * FROM worker_credits") suspend fun allWorkerCreditsForSync():List<WorkerCreditEntity>
     @Query("SELECT (SELECT COUNT(*) FROM firms)+(SELECT COUNT(*) FROM borrowers)+(SELECT COUNT(*) FROM customers)") suspend fun accountCount():Int
     @Upsert suspend fun syncFirms(values:List<FirmEntity>)
     @Upsert suspend fun syncBills(values:List<SupplierBillEntity>)
@@ -67,4 +83,10 @@ import kotlinx.coroutines.flow.Flow
     @Upsert suspend fun syncPayments(values:List<PaymentEntity>)
     @Upsert suspend fun syncReminders(values:List<ReminderEntity>)
     @Upsert suspend fun syncSettings(values:List<ShopSettingsEntity>)
+    @Upsert suspend fun syncInterestRecords(values:List<InterestRecordEntity>)
+    @Upsert suspend fun syncAttachments(values:List<AttachmentEntity>)
+    @Upsert suspend fun syncBackupMetadata(values:List<BackupMetadataEntity>)
+    @Upsert suspend fun syncWorkers(values:List<WorkerProfileEntity>)
+    @Upsert suspend fun syncWorkerAttendance(values:List<WorkerAttendanceEntity>)
+    @Upsert suspend fun syncWorkerCredits(values:List<WorkerCreditEntity>)
 }

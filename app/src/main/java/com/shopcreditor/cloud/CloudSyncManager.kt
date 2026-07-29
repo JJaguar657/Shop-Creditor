@@ -2,6 +2,7 @@ package com.shopcreditor.cloud
 
 import android.content.Context
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
 import com.google.gson.Gson
 import com.shopcreditor.data.local.*
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -11,7 +12,7 @@ import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 import javax.inject.Singleton
 
-data class SyncResult(val downloaded:Int,val uploaded:Int,val completedAt:Long)
+data class SyncResult(val downloaded:Int,val uploaded:Int,val completedAt:Long,val uploadedByCollection:Map<String,Int>)
 
 @Singleton
 class CloudSyncManager @Inject constructor(
@@ -24,24 +25,28 @@ class CloudSyncManager @Inject constructor(
     private val mutex=Mutex()
     private val preferences=context.getSharedPreferences("cloud_shop_binding",Context.MODE_PRIVATE)
 
-    suspend fun sync(shopId:String):SyncResult=mutex.withLock {
+    suspend fun sync(shopId:String,requireServer:Boolean=false,role:String="OWNER",currentUid:String?=null):SyncResult=mutex.withLock {
         bindToShop(shopId)
         var downloaded=0
         var uploaded=0
+        val uploadedByCollection=linkedMapOf<String,Int>()
         suspend fun <T:Any> reconcile(
             collection:String,
             type:Class<T>,
             local:suspend()->List<T>,
             id:(T)->String,
             updatedAt:(T)->Long,
+            workerUid:((T)->String)?=null,
+            approved:((T)->Boolean)?=null,
             upsert:suspend(List<T>)->Unit,
         ) {
             val reference=firestore.collection("shops").document(shopId).collection(collection)
-            val remoteSnapshot=reference.get().await()
+            val source=if(requireServer)Source.SERVER else Source.DEFAULT
+            val remoteSnapshot=if(role=="OWNER"||workerUid==null)reference.get(source).await() else reference.whereEqualTo("workerUid",requireNotNull(currentUid)).get(source).await()
             val remote=remoteSnapshot.documents.mapNotNull { document ->
                 runCatching { gson.fromJson(document.getString("payload"),type) }.getOrNull()
             }.associateBy(id)
-            val localValues=local()
+            val localValues=local().let{values->if(role=="OWNER"||workerUid==null)values else values.filter{workerUid(it)==currentUid}}
             val localById=localValues.associateBy(id)
             val incoming=remote.values.filter { value ->
                 val current=localById[id(value)]
@@ -55,18 +60,20 @@ class CloudSyncManager @Inject constructor(
             outgoing.chunked(450).forEach { chunk ->
                 val batch=firestore.batch()
                 chunk.forEach { value ->
-                    batch.set(reference.document(id(value)),mapOf(
+                    val fields=mutableMapOf<String,Any>(
                         "payload" to gson.toJson(value),
                         "updatedAt" to updatedAt(value),
                         "schemaVersion" to 1,
-                    ))
+                    );workerUid?.let{fields["workerUid"]=it(value)};approved?.let{fields["approved"]=it(value)};batch.set(reference.document(id(value)),fields)
                 }
                 batch.commit().await()
             }
             uploaded+=outgoing.size
+            uploadedByCollection[collection]=outgoing.size
         }
 
-        // Parents are imported before children so Room foreign keys remain valid.
+        // Operational ledgers are owner-only. Workers never download them to Room.
+        if(role=="OWNER"){
         reconcile("firms",FirmEntity::class.java,{dao.allFirmsForSync()},{it.id},{it.updatedAt}){dao.syncFirms(it)}
         reconcile("borrowers",BorrowerEntity::class.java,{dao.allBorrowersForSync()},{it.id},{it.updatedAt}){dao.syncBorrowers(it)}
         reconcile("customers",CustomerEntity::class.java,{dao.allCustomersForSync()},{it.id},{it.updatedAt}){dao.syncCustomers(it)}
@@ -77,7 +84,15 @@ class CloudSyncManager @Inject constructor(
         recalculateBalances()
         reconcile("reminders",ReminderEntity::class.java,{dao.allRemindersForSync()},{it.id},{it.updatedAt}){dao.syncReminders(it)}
         reconcile("settings",ShopSettingsEntity::class.java,{dao.allSettingsForSync()},{it.singletonId.toString()},{it.updatedAt}){dao.syncSettings(it)}
-        SyncResult(downloaded,uploaded,System.currentTimeMillis())
+        reconcile("interestRecords",InterestRecordEntity::class.java,{dao.allInterestRecordsForSync()},{it.id},{it.createdAt}){dao.syncInterestRecords(it)}
+        reconcile("attachments",AttachmentEntity::class.java,{dao.allAttachmentsForSync()},{it.id},{it.createdAt}){dao.syncAttachments(it)}
+        reconcile("backupMetadata",BackupMetadataEntity::class.java,{dao.allBackupMetadataForSync()},{it.id},{it.createdAt}){dao.syncBackupMetadata(it)}
+        }
+        reconcile("workerProfiles",WorkerProfileEntity::class.java,{dao.allWorkersForSync()},{it.workerUid},{it.updatedAt},workerUid={it.workerUid}){dao.syncWorkers(it)}
+        reconcile("workerAttendance",WorkerAttendanceEntity::class.java,{dao.allWorkerAttendanceForSync()},{it.id},{it.updatedAt},workerUid={it.workerUid},approved={it.approved}){dao.syncWorkerAttendance(it)}
+        reconcile("workerCredits",WorkerCreditEntity::class.java,{dao.allWorkerCreditsForSync()},{it.id},{it.updatedAt},workerUid={it.workerUid},approved={it.approved}){dao.syncWorkerCredits(it)}
+        if(requireServer)firestore.waitForPendingWrites().await()
+        SyncResult(downloaded,uploaded,System.currentTimeMillis(),uploadedByCollection)
     }
 
     private suspend fun recalculateBalances(){

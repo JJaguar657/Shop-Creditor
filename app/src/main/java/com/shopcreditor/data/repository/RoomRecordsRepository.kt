@@ -27,7 +27,17 @@ class RoomRecordsRepository @Inject constructor(private val db:AppDatabase):Reco
         require(principal<=credit.originalAmountPaise){"Principal payment exceeds outstanding credit"};dao.insertPayment(payment);dao.updateCreditPayment(credit.id,principal,interest,if(principal==credit.originalAmountPaise)"PAID" else "PARTIALLY_PAID",payment.createdAt)
     }
 
-    suspend fun editPayment(payment:PaymentEntity)=db.withTransaction{require(payment.amountPaise>0&&payment.amountPaise==payment.principalPaise+payment.interestPaise);dao.updatePayment(payment);recalculate(payment.parentType,payment.parentId,payment.updatedAt)}
+    suspend fun editPayment(payment:PaymentEntity)=db.withTransaction{
+        require(payment.amountPaise>0&&payment.amountPaise==payment.principalPaise+payment.interestPaise)
+        val otherPrincipal=dao.activePayments(payment.parentType,payment.parentId).filter{it.id!=payment.id}.sumOf{it.principalPaise}
+        val principalLimit=when(payment.parentType){
+            "SUPPLIER_BILL"->requireNotNull(dao.bill(payment.parentId)).amountPaise
+            "PLEDGED_LOAN"->requireNotNull(dao.loan(payment.parentId)).principalPaise
+            else->requireNotNull(dao.credit(payment.parentId)).originalAmountPaise
+        }
+        require(otherPrincipal+payment.principalPaise<=principalLimit){"Edited principal exceeds the remaining balance"}
+        dao.updatePayment(payment);recalculate(payment.parentType,payment.parentId,payment.updatedAt)
+    }
     suspend fun deletePayment(payment:PaymentEntity)=db.withTransaction{dao.archivePayment(payment.id,System.currentTimeMillis());recalculate(payment.parentType,payment.parentId,System.currentTimeMillis())}
     suspend fun editBill(value:SupplierBillEntity)=db.withTransaction{require(value.amountPaise>0&&value.amountPaise>=dao.activePayments("SUPPLIER_BILL",value.id).sumOf{it.principalPaise});dao.updateBill(value);recalculate("SUPPLIER_BILL",value.id,value.updatedAt)}
     suspend fun editLoan(value:PledgedLoanEntity)=db.withTransaction{require(value.principalPaise>0&&value.principalPaise>=dao.activePayments("PLEDGED_LOAN",value.id).sumOf{it.principalPaise});dao.updateLoan(value);recalculate("PLEDGED_LOAN",value.id,value.updatedAt)}
