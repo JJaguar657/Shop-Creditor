@@ -6,3 +6,6 @@ local.properties
 *.iml
 .idea/
 .signing/
+firebase-debug.log
+recovery/
+tools/BackupInspector.java

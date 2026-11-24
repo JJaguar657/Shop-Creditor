@@ -5,6 +5,7 @@ service cloud.firestore {
     function member(shopId) { return signedIn() && exists(/databases/$(database)/documents/shops/$(shopId)/members/$(request.auth.uid)); }
     function owner(shopId) { return signedIn() && get(/databases/$(database)/documents/shops/$(shopId)).data.ownerUid == request.auth.uid; }
     function worker(shopId) { return signedIn() && get(/databases/$(database)/documents/shops/$(shopId)/members/$(request.auth.uid)).data.role == 'WORKER'; }
+    function operator(shopId) { return member(shopId) && get(/databases/$(database)/documents/shops/$(shopId)/members/$(request.auth.uid)).data.role in ['OWNER', 'STAFF']; }
     match /users/{uid} { allow read, write: if signedIn() && request.auth.uid == uid; }
     match /invites/{code} {
       allow get: if signedIn();
@@ -46,7 +47,7 @@ service cloud.firestore {
         allow delete: if owner(shopId);
       }
       match /{collection}/{document} {
-        allow read, write: if owner(shopId) && collection in ['firms','borrowers','customers','supplierBills','pledgedLoans','customerCredits','payments','reminders','settings','interestRecords','attachments','backupMetadata'];
+        allow read, write: if operator(shopId) && collection in ['firms','borrowers','customers','supplierBills','pledgedLoans','customerCredits','payments','reminders','settings','interestRecords','attachments','backupMetadata'];
       }
     }
   }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.Flow
     @Update suspend fun updateBorrower(value:BorrowerEntity)
     @Update suspend fun updateLoan(value:PledgedLoanEntity)
     @Update suspend fun updateCustomer(value:CustomerEntity)
+    @Query("UPDATE customers SET ledgerNumber='CUST-' || upper(substr(replace(id,'-',''),1,8)),updatedAt=:now WHERE ledgerNumber IS NULL OR trim(ledgerNumber)='' ") suspend fun assignMissingCustomerLedgerNumbers(now:Long)
     @Update suspend fun updateCredit(value:CustomerCreditEntity)
     @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun saveReminder(value:ReminderEntity)
     @Query("UPDATE reminders SET enabled=0,completedAt=:now,updatedAt=:now WHERE id=:id") suspend fun disableReminder(id:String,now:Long)
@@ -57,6 +58,8 @@ import kotlinx.coroutines.flow.Flow
     @Query("UPDATE customers SET archivedAt=:now,updatedAt=:now WHERE id=:id") suspend fun archiveCustomer(id:String,now:Long)
     @Query("UPDATE customer_credits SET archivedAt=:now,updatedAt=:now WHERE id=:id") suspend fun archiveCredit(id:String,now:Long)
     @Query("UPDATE payments SET archivedAt=:now,updatedAt=:now WHERE id=:id") suspend fun archivePayment(id:String,now:Long)
+    @Query("UPDATE payments SET archivedAt=:now,updatedAt=:now WHERE parentType=:type AND parentId=:parentId AND archivedAt IS NULL") suspend fun archivePaymentsForParent(type:String,parentId:String,now:Long)
+    @Query("UPDATE reminders SET enabled=0,completedAt=:now,updatedAt=:now WHERE parentType=:type AND parentId=:parentId AND completedAt IS NULL") suspend fun archiveRemindersForParent(type:String,parentId:String,now:Long)
     @Query("SELECT * FROM payments WHERE parentType=:type AND parentId=:parentId AND archivedAt IS NULL") suspend fun activePayments(type:String,parentId:String):List<PaymentEntity>
     @Query("SELECT * FROM firms") suspend fun allFirmsForSync():List<FirmEntity>
     @Query("SELECT * FROM supplier_bills") suspend fun allBillsForSync():List<SupplierBillEntity>

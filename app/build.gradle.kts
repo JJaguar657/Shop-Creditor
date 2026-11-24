@@ -12,7 +12,7 @@ plugins {
 android {
     namespace = "com.shopcreditor"
     compileSdk = 36
-    defaultConfig { applicationId = "com.shopcreditor"; minSdk = 26; targetSdk = 36; versionCode = 9; versionName = "1.8"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "com.shopcreditor"; minSdk = 26; targetSdk = 36; versionCode = 18; versionName = "1.17"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -61,6 +61,8 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("androidx.room:room-runtime:2.8.4")
     implementation("androidx.room:room-ktx:2.8.4")
+    implementation("net.zetetic:sqlcipher-android:4.17.0@aar")
+    implementation("androidx.sqlite:sqlite:2.6.2")
     ksp("androidx.room:room-compiler:2.8.4")
     implementation("androidx.work:work-runtime-ktx:2.11.2")
     implementation("com.google.dagger:hilt-android:2.57.2")

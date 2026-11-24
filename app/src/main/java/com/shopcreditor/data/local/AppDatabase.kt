@@ -4,10 +4,11 @@ import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities=[FirmEntity::class,SupplierBillEntity::class,BorrowerEntity::class,PledgedLoanEntity::class,CustomerEntity::class,CustomerCreditEntity::class,PaymentEntity::class,InterestRecordEntity::class,ReminderEntity::class,AttachmentEntity::class,ShopSettingsEntity::class,BackupMetadataEntity::class,WorkerProfileEntity::class,WorkerAttendanceEntity::class,WorkerCreditEntity::class],version=5,exportSchema=true)
+@Database(entities=[FirmEntity::class,SupplierBillEntity::class,BorrowerEntity::class,PledgedLoanEntity::class,CustomerEntity::class,CustomerCreditEntity::class,PaymentEntity::class,InterestRecordEntity::class,ReminderEntity::class,AttachmentEntity::class,ShopSettingsEntity::class,BackupMetadataEntity::class,WorkerProfileEntity::class,WorkerAttendanceEntity::class,WorkerCreditEntity::class],version=7,exportSchema=true)
 abstract class AppDatabase:RoomDatabase(){ abstract fun dao():AppDao
     companion object {
         const val NAME="shop_creditor.db"
+        const val VERSION=7
         val MIGRATION_1_2=object:Migration(1,2){ override fun migrate(db:SupportSQLiteDatabase){
             db.execSQL("CREATE TABLE IF NOT EXISTS `backup_metadata` (`id` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `destination` TEXT NOT NULL, `formatVersion` INTEGER NOT NULL, `databaseVersion` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `sha256` TEXT NOT NULL, `successful` INTEGER NOT NULL, `remoteId` TEXT, PRIMARY KEY(`id`))")
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_backup_metadata_createdAt` ON `backup_metadata` (`createdAt`)")
@@ -33,6 +34,15 @@ abstract class AppDatabase:RoomDatabase(){ abstract fun dao():AppDao
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_worker_credits_workerUid` ON `worker_credits` (`workerUid`)")
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_worker_credits_takenAt` ON `worker_credits` (`takenAt`)")
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_worker_credits_approved` ON `worker_credits` (`approved`)")
+        }}
+        val MIGRATION_5_6=object:Migration(5,6){override fun migrate(db:SupportSQLiteDatabase){
+            db.execSQL("ALTER TABLE `customers` ADD COLUMN `ledgerNumber` TEXT")
+            db.execSQL("UPDATE `customers` SET `ledgerNumber`='CUST-' || upper(substr(replace(`id`,'-',''),1,8)) WHERE `ledgerNumber` IS NULL OR trim(`ledgerNumber`)=''")
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_customers_ledgerNumber` ON `customers` (`ledgerNumber`)")
+        }}
+        val MIGRATION_6_7=object:Migration(6,7){override fun migrate(db:SupportSQLiteDatabase){
+            db.execSQL("ALTER TABLE `customers` ADD COLUMN `village` TEXT")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_village` ON `customers` (`village`)")
         }}
     }
 }

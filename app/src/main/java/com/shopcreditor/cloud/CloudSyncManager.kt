@@ -25,6 +25,12 @@ class CloudSyncManager @Inject constructor(
     private val mutex=Mutex()
     private val preferences=context.getSharedPreferences("cloud_shop_binding",Context.MODE_PRIVATE)
 
+    /** Rebinds only cloud ownership metadata. The Room database and all local rows are untouched. */
+    fun relinkToShop(shopId:String){
+        require(shopId.isNotBlank())
+        check(preferences.edit().putString("shop_id",shopId).commit()){ "Could not save the new shop connection" }
+    }
+
     suspend fun sync(shopId:String,requireServer:Boolean=false,role:String="OWNER",currentUid:String?=null):SyncResult=mutex.withLock {
         bindToShop(shopId)
         var downloaded=0
@@ -40,6 +46,7 @@ class CloudSyncManager @Inject constructor(
             approved:((T)->Boolean)?=null,
             upsert:suspend(List<T>)->Unit,
         ) {
+            try {
             val reference=firestore.collection("shops").document(shopId).collection(collection)
             val source=if(requireServer)Source.SERVER else Source.DEFAULT
             val remoteSnapshot=if(role=="OWNER"||workerUid==null)reference.get(source).await() else reference.whereEqualTo("workerUid",requireNotNull(currentUid)).get(source).await()
@@ -70,13 +77,17 @@ class CloudSyncManager @Inject constructor(
             }
             uploaded+=outgoing.size
             uploadedByCollection[collection]=outgoing.size
+            } catch(error:Exception) {
+                throw IllegalStateException("$collection sync failed: ${error.message?:error.javaClass.simpleName}",error)
+            }
         }
 
-        // Operational ledgers are owner-only. Workers never download them to Room.
-        if(role=="OWNER"){
+        // Owners and staff share operational ledgers. Workers never download them to Room.
+        if(role!="WORKER"){
         reconcile("firms",FirmEntity::class.java,{dao.allFirmsForSync()},{it.id},{it.updatedAt}){dao.syncFirms(it)}
         reconcile("borrowers",BorrowerEntity::class.java,{dao.allBorrowersForSync()},{it.id},{it.updatedAt}){dao.syncBorrowers(it)}
         reconcile("customers",CustomerEntity::class.java,{dao.allCustomersForSync()},{it.id},{it.updatedAt}){dao.syncCustomers(it)}
+        dao.assignMissingCustomerLedgerNumbers(System.currentTimeMillis())
         reconcile("supplierBills",SupplierBillEntity::class.java,{dao.allBillsForSync()},{it.id},{it.updatedAt}){dao.syncBills(it)}
         reconcile("pledgedLoans",PledgedLoanEntity::class.java,{dao.allLoansForSync()},{it.id},{it.updatedAt}){dao.syncLoans(it)}
         reconcile("customerCredits",CustomerCreditEntity::class.java,{dao.allCreditsForSync()},{it.id},{it.updatedAt}){dao.syncCredits(it)}
@@ -88,9 +99,11 @@ class CloudSyncManager @Inject constructor(
         reconcile("attachments",AttachmentEntity::class.java,{dao.allAttachmentsForSync()},{it.id},{it.createdAt}){dao.syncAttachments(it)}
         reconcile("backupMetadata",BackupMetadataEntity::class.java,{dao.allBackupMetadataForSync()},{it.id},{it.createdAt}){dao.syncBackupMetadata(it)}
         }
-        reconcile("workerProfiles",WorkerProfileEntity::class.java,{dao.allWorkersForSync()},{it.workerUid},{it.updatedAt},workerUid={it.workerUid}){dao.syncWorkers(it)}
-        reconcile("workerAttendance",WorkerAttendanceEntity::class.java,{dao.allWorkerAttendanceForSync()},{it.id},{it.updatedAt},workerUid={it.workerUid},approved={it.approved}){dao.syncWorkerAttendance(it)}
-        reconcile("workerCredits",WorkerCreditEntity::class.java,{dao.allWorkerCreditsForSync()},{it.id},{it.updatedAt},workerUid={it.workerUid},approved={it.approved}){dao.syncWorkerCredits(it)}
+        if(role=="OWNER"||role=="WORKER"){
+            reconcile("workerProfiles",WorkerProfileEntity::class.java,{dao.allWorkersForSync()},{it.workerUid},{it.updatedAt},workerUid={it.workerUid}){dao.syncWorkers(it)}
+            reconcile("workerAttendance",WorkerAttendanceEntity::class.java,{dao.allWorkerAttendanceForSync()},{it.id},{it.updatedAt},workerUid={it.workerUid},approved={it.approved}){dao.syncWorkerAttendance(it)}
+            reconcile("workerCredits",WorkerCreditEntity::class.java,{dao.allWorkerCreditsForSync()},{it.id},{it.updatedAt},workerUid={it.workerUid},approved={it.approved}){dao.syncWorkerCredits(it)}
+        }
         if(requireServer)firestore.waitForPendingWrites().await()
         SyncResult(downloaded,uploaded,System.currentTimeMillis(),uploadedByCollection)
     }
